@@ -1,29 +1,54 @@
 [project]
-name = "electric-vehicle-policy-rag"
-version = "0.1.0"
-description = "EV policy assistant for the Generative AI mini-project."
+name = "ev-policy-rag"
+version = "0.2.0"
+description = "Citation-checked RAG assistant for Indian EV policy documents."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "chromadb==1.0.20",
+    "fastembed==0.9.1",
     "gradio==5.31.0",
     "langchain==0.3.25",
     "langchain-chroma==0.2.6",
-    "langchain-community==0.3.24",
     "langchain-core==0.3.76",
     "langchain-groq==0.3.8",
-    "langchain-ollama==0.3.7",
     "langchain-text-splitters==0.3.8",
     "pypdf==6.1.1",
     "python-dotenv==1.1.0",
-    "unstructured==0.18.14",
+    "rank-bm25==0.2.2",
 ]
+
+[project.scripts]
+ev-rag = "ev_policy_rag.cli:main"
 
 [dependency-groups]
 dev = [
     "ipykernel==6.29.5",
-    "ipywidgets==8.1.7",
     "jupyterlab==4.4.7",
     "nbclient==0.10.2",
     "nbformat==5.10.4",
+    "pytest==9.2.0",
+    "ruff==0.17.4",
 ]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ev_policy_rag"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "live: calls Groq or downloads models; run with `pytest -m live`",
+]
+addopts = "-m 'not live'"
+
+[tool.ruff]
+line-length = 120
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"]

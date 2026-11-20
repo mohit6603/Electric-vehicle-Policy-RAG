@@ -1,0 +1,40 @@
+{
+  "checked_at_utc": "2026-11-20T05:05:35.904975+00:00",
+  "technical_status": "passed",
+  "team_acceptance": "deferred_not_verified",
+  "current_benefit_availability": "not_verified",
+  "verification_cutoff": "2026-09-23",
+  "page_count": 53,
+  "draft_page_count": 35,
+  "chunk_count": 100,
+  "chunks_by_source": {
+    "central_pm_edrive_notification_2024-09-29": 27,
+    "central_pm_edrive_guidelines_2024-09-30": 43,
+    "central_pm_edrive_amendment_2025-03-03": 16,
+    "central_pm_edrive_l5_closure_2025-12-23": 3,
+    "central_pm_edrive_extension_2026-03-27": 5,
+    "central_pm_edrive_extension_2026-08-10": 6
+  },
+  "splitter": {
+    "chunk_size": 1000,
+    "chunk_overlap": 200,
+    "add_start_index": true,
+    "separators": [
+      "\n\nSl. No. |",
+      "\n4.",
+      "\n3.",
+      "\n\n",
+      "\n",
+      " ",
+      ""
+    ]
+  },
+  "phrase_checks_passed": 16,
+  "artifact_sha256": {
+    "pages.jsonl": "8a0118d845ee2d800303025cff41327e895998427e78c1d81caf19f6c0bcf34a",
+    "chunks.jsonl": "d7fb95e1c89dd21079257b1e0f1086c389488d6488ad121f6c22cbc00fc49374"
+  },
+  "ingestion_code_sha256": "0334ad7a29c3311119a2bcb4c3eecf4f35013b00187b604cd30474133eaaa3bf",
+  "source_manifest_sha256": "67544892ef339e18163595c1ad7fe8014940069c31781b573185af49157e7245",
+  "ocr_review_sha256": "77f4e8298a44e6ac071959c3ae552ceb104ec2bafa710895171547b8f55ec694"
+}

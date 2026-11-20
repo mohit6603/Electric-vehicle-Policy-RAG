@@ -1,0 +1,29 @@
+{
+  "checked_at_utc": "2026-11-20T05:05:35.337897+00:00",
+  "technical_status": "passed",
+  "team_acceptance": "deferred_not_verified",
+  "current_benefit_availability": "not_verified",
+  "verification_cutoff": "2026-09-23",
+  "page_count": 18,
+  "draft_page_count": 16,
+  "chunk_count": 53,
+  "chunks_by_source": {
+    "maharashtra_policy_2025-05-23": 32,
+    "maharashtra_operational_guidelines_2025-06-19": 15,
+    "maharashtra_operational_guidelines_2025-07-28": 3,
+    "maharashtra_corrigendum_2025-08-29": 3
+  },
+  "splitter": {
+    "chunk_size": 1000,
+    "chunk_overlap": 200,
+    "add_start_index": true
+  },
+  "phrase_checks_passed": 4,
+  "artifact_sha256": {
+    "pages.jsonl": "1c89f5effb8f904b7408dbb89d919b21d1693d25c50c8373f72bff88f66a2490",
+    "chunks.jsonl": "e21b464fee56a0d98006577a308b5edb5c4374428d097838139496741595a9e9"
+  },
+  "ingestion_code_sha256": "0334ad7a29c3311119a2bcb4c3eecf4f35013b00187b604cd30474133eaaa3bf",
+  "source_manifest_sha256": "67544892ef339e18163595c1ad7fe8014940069c31781b573185af49157e7245",
+  "ocr_review_sha256": "8bad17c7b0ea330c2b2ee37e1b8b9be9abd50dab17e79720a47325bc42731d63"
+}

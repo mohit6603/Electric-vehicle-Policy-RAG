@@ -1,0 +1,27 @@
+{
+  "checked_at_utc": "2026-11-20T05:05:36.865553+00:00",
+  "technical_status": "passed",
+  "team_acceptance": "deferred_not_verified",
+  "current_benefit_availability": "not_verified",
+  "verification_cutoff": "2026-09-23",
+  "page_count": 13,
+  "draft_page_count": 13,
+  "chunk_count": 32,
+  "chunks_by_source": {
+    "telangana_policy_2020": 28,
+    "telangana_tax_fee_2024-11-16": 4
+  },
+  "splitter": {
+    "chunk_size": 1000,
+    "chunk_overlap": 200,
+    "add_start_index": true
+  },
+  "phrase_checks_passed": 26,
+  "artifact_sha256": {
+    "pages.jsonl": "8a81dfc9cd60e3014aac56b2f6fd9099a76394eb7cd9224e7875477d337f4bbc",
+    "chunks.jsonl": "44bca858312ba09c71cce86444f1240fd6d3fd54e431c90ba71b195a36a8d7e5"
+  },
+  "ingestion_code_sha256": "0334ad7a29c3311119a2bcb4c3eecf4f35013b00187b604cd30474133eaaa3bf",
+  "source_manifest_sha256": "67544892ef339e18163595c1ad7fe8014940069c31781b573185af49157e7245",
+  "ocr_review_sha256": "e2730c92d6e4e775cd327f30fe7031107344768890938cec02af6f0f30d75d4c"
+}

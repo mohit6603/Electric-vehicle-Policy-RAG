@@ -1,0 +1,34 @@
+{
+  "checked_at_utc": "2026-11-20T05:05:35.473639+00:00",
+  "technical_status": "passed",
+  "team_acceptance": "deferred_not_verified",
+  "current_benefit_availability": "not_verified",
+  "verification_cutoff": "2026-09-23",
+  "page_count": 23,
+  "draft_page_count": 23,
+  "chunk_count": 78,
+  "chunks_by_source": {
+    "tamil_nadu_policy_2023": 76,
+    "tamil_nadu_motor_vehicle_tax_2025-12-29": 2
+  },
+  "splitter": {
+    "chunk_size": 1000,
+    "chunk_overlap": 200,
+    "add_start_index": true,
+    "separators": [
+      "\n5.2.1",
+      "\n5.2.2",
+      "\n\n",
+      "\n",
+      " ",
+      ""
+    ]
+  },
+  "phrase_checks_passed": 14,
+  "artifact_sha256": {
+    "pages.jsonl": "e705b5060ecddcdf3e6f5fd65845b8809b57b12f053be85c519cd2ac2a536ebe",
+    "chunks.jsonl": "8d1708d8766411a2c5e19e600cd5933dd2abd09a8a2b9a5b44fa8ffcbd930a63"
+  },
+  "ingestion_code_sha256": "0334ad7a29c3311119a2bcb4c3eecf4f35013b00187b604cd30474133eaaa3bf",
+  "source_manifest_sha256": "67544892ef339e18163595c1ad7fe8014940069c31781b573185af49157e7245"
+}

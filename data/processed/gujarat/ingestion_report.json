@@ -1,0 +1,27 @@
+{
+  "checked_at_utc": "2026-11-20T05:05:36.747016+00:00",
+  "technical_status": "passed",
+  "team_acceptance": "deferred_not_verified",
+  "current_benefit_availability": "not_verified",
+  "verification_cutoff": "2026-09-23",
+  "page_count": 10,
+  "draft_page_count": 10,
+  "chunk_count": 31,
+  "chunks_by_source": {
+    "gujarat_policy_2021-06-23": 14,
+    "gujarat_motor_vehicle_tax_2025-04-17": 9,
+    "gujarat_motor_vehicle_tax_extension_2026-03-30": 8
+  },
+  "splitter": {
+    "chunk_size": 1000,
+    "chunk_overlap": 200,
+    "add_start_index": true
+  },
+  "phrase_checks_passed": 35,
+  "artifact_sha256": {
+    "pages.jsonl": "405624b284a7674110ca3db1ab40d1896b55d1360f19c92f462ff5dbbf2747d3",
+    "chunks.jsonl": "7ec283b8c6e9e9d1a509afa2d0a739ece55cfeb780fd88d346730ded6551e89b"
+  },
+  "ingestion_code_sha256": "0334ad7a29c3311119a2bcb4c3eecf4f35013b00187b604cd30474133eaaa3bf",
+  "source_manifest_sha256": "67544892ef339e18163595c1ad7fe8014940069c31781b573185af49157e7245"
+}

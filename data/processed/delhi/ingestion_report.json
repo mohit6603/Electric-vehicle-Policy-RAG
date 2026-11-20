@@ -1,0 +1,26 @@
+{
+  "checked_at_utc": "2026-11-20T05:05:36.619750+00:00",
+  "technical_status": "passed",
+  "team_acceptance": "deferred_not_verified",
+  "current_benefit_availability": "not_verified",
+  "verification_cutoff": "2026-09-23",
+  "page_count": 51,
+  "draft_page_count": 51,
+  "chunk_count": 132,
+  "chunks_by_source": {
+    "delhi_policy_2026-06-30": 46,
+    "delhi_operating_guidelines_2026-07-02": 86
+  },
+  "splitter": {
+    "chunk_size": 1000,
+    "chunk_overlap": 200,
+    "add_start_index": true
+  },
+  "phrase_checks_passed": 36,
+  "artifact_sha256": {
+    "pages.jsonl": "b319c6360611b8fa715f7d4fe7f486b9e7bc764a934a7f4c327d8ac5f43fa3af",
+    "chunks.jsonl": "8e058b5223f99d363b3f3c97954221f82ac289cd15561ebefe0ce85bf28432e2"
+  },
+  "ingestion_code_sha256": "0334ad7a29c3311119a2bcb4c3eecf4f35013b00187b604cd30474133eaaa3bf",
+  "source_manifest_sha256": "67544892ef339e18163595c1ad7fe8014940069c31781b573185af49157e7245"
+}
