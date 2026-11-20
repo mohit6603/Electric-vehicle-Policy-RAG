@@ -45,6 +45,9 @@ Hit@1 is how often the page that prints the answer is the top search result. Con
 labelled answer and supporting pages included in the evidence sent to the model. Two hits match four on both
 measures with 17% less context, which matters under Groq's 8,000 tokens-per-minute limit.
 
+Larger rerankers did not help: `jina-reranker-v1-turbo-en` and the 1 GB `bge-reranker-base` both reached 81.6%
+Hit@1, and BGE took 9–12 s per query on CPU against about 1 s for the 80 MB MiniLM default.
+
 Answer quality (fact recall, citation precision, correct refusals, an LLM-judge faithfulness score, latency and
 cost per answer) is measured by `ev-rag eval` with a Groq key; results are added to `RESULTS.md` when run.
 
