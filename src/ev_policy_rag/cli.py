@@ -64,7 +64,18 @@ def cmd_eval(args) -> int:
     return eval_main(args)
 
 
+def cmd_team_eval(args) -> int:
+    from .evaluation.team import run
+    try:
+        return run(args.freeze, args.batch)
+    except (ValueError, FileNotFoundError, FileExistsError) as error:
+        print(error)
+        return 1
+
+
 def main(argv=None) -> int:
+    from dotenv import load_dotenv
+    load_dotenv('.env', override=False)  # optional EV_RAG_* settings and the Groq key
     parser = argparse.ArgumentParser(prog='ev-rag', description='EV Policy Assistant')
     commands = parser.add_subparsers(dest='command', required=True)
     commands.add_parser('ingest', help='Rebuild data/processed from the PDFs and OCR files.').set_defaults(func=cmd_ingest)
@@ -89,6 +100,12 @@ def main(argv=None) -> int:
     from .evaluation.runner import add_arguments
     add_arguments(evaluate)
     evaluate.set_defaults(func=cmd_eval)
+
+    team = commands.add_parser('team-eval', help='Formal team evaluation: freeze cases, then run batch 1 or 2.')
+    mode = team.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--freeze', action='store_true')
+    mode.add_argument('--batch', type=int, choices=(1, 2))
+    team.set_defaults(func=cmd_team_eval)
 
     args = parser.parse_args(argv)
     if getattr(args, 'command', None) == 'serve' and not 1 <= args.port <= 65535:

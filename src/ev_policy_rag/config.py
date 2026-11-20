@@ -46,7 +46,9 @@ def _default_root() -> Path:
 class RetrievalConfig:
     """How seed chunks are found before the evidence links are followed."""
     mode: str = 'hybrid'            # 'dense' (embeddings only) or 'hybrid' (embeddings + BM25)
-    seed_k: int = 4                 # seed chunks passed on to context assembly
+    # Seed chunks passed on to context assembly. k=2 matched k=4 on hit@1 and context recall in
+    # evaluation/RESULTS.md with 17% less context, which matters under Groq's tokens-per-minute limit.
+    seed_k: int = 2
     candidate_k: int = 20           # candidates taken from each search before fusion
     rerank: bool = True             # reorder fused candidates with a cross-encoder
     rrf_k: int = 60                 # reciprocal-rank-fusion constant
@@ -68,6 +70,21 @@ class RetrievalConfig:
 # The original pipeline: one dense hit, every required page and link.
 BASELINE_RETRIEVAL = RetrievalConfig(mode='dense', seed_k=1, rerank=False)
 
+# USD per million (input, output) tokens, from console.groq.com/docs/model pages on 2026-11-20.
+# Used only for cost estimates; override with EV_RAG_PRICE_INPUT_PER_M / EV_RAG_PRICE_OUTPUT_PER_M.
+KNOWN_PRICES = {'openai/gpt-oss-120b': (0.15, 0.60)}
+
+
+def _price(index: int):
+    def factory():
+        name = 'EV_RAG_PRICE_INPUT_PER_M' if index == 0 else 'EV_RAG_PRICE_OUTPUT_PER_M'
+        value = _env_float(name)
+        if value is not None:
+            return value
+        model = os.environ.get('EV_RAG_ANSWER_MODEL', 'openai/gpt-oss-120b')
+        return KNOWN_PRICES.get(model, (None, None))[index]
+    return factory
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -84,8 +101,8 @@ class Settings:
     log_requests: bool = field(default_factory=lambda: _env_bool('EV_RAG_LOG_REQUESTS', True))
     log_questions: bool = field(default_factory=lambda: _env_bool('EV_RAG_LOG_QUESTIONS', False))
     # Optional USD prices per million tokens, used only to estimate cost in logs and reports.
-    price_input_per_million: float | None = field(default_factory=lambda: _env_float('EV_RAG_PRICE_INPUT_PER_M'))
-    price_output_per_million: float | None = field(default_factory=lambda: _env_float('EV_RAG_PRICE_OUTPUT_PER_M'))
+    price_input_per_million: float | None = field(default_factory=_price(0))
+    price_output_per_million: float | None = field(default_factory=_price(1))
 
     # Groq request settings: temperature 0 keeps answers repeatable.
     answer_model_settings: dict = field(default_factory=lambda: {

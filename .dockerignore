@@ -1,0 +1,12 @@
+.git
+.venv
+.cache
+.env
+.env.*
+logs
+data/chroma
+evaluation/results
+**/__pycache__
+.ipynb_checkpoints
+.pytest_cache
+.ruff_cache

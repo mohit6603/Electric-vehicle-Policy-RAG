@@ -22,7 +22,7 @@ CONFIGS = {
     'hybrid-rerank-k2': RetrievalConfig(mode='hybrid', seed_k=2, rerank=True),
 }
 DEFAULT_RETRIEVAL_CONFIGS = list(CONFIGS)
-DEFAULT_ANSWER_CONFIGS = ['baseline', 'hybrid-rerank-k4']
+DEFAULT_ANSWER_CONFIGS = ['baseline', 'hybrid-rerank-k2']
 RETRY_STATUSES = ('rate_limited', 'model_unavailable', 'model_timeout')
 
 
@@ -35,8 +35,11 @@ def add_arguments(parser) -> None:
     parser.add_argument('--limit', type=int, help='Only the first N cases (quick runs).')
     parser.add_argument('--only', help='Comma-separated case IDs.')
     parser.add_argument('--judge', action='store_true', help='Also grade each answer point with an LLM judge.')
-    parser.add_argument('--pause', type=float, default=2.0, help='Seconds between Groq calls.')
+    parser.add_argument('--pause', type=float, default=2.0, help='Minimum seconds between Groq calls.')
+    parser.add_argument('--tpm', type=int, default=8000,
+                        help="Your Groq tokens-per-minute limit; calls are paced to stay under it (default 8000).")
     parser.add_argument('--out', default='evaluation/results')
+    parser.add_argument('--no-markdown', action='store_true', help='Do not rewrite evaluation/RESULTS.md.')
 
 
 def _select(cases, args):
@@ -99,9 +102,17 @@ def _trim(result: dict) -> dict:
     return trimmed
 
 
-def run_answers(base_assistant, cases, config_names, judge: bool, pause: float) -> dict:
+def _paced_sleep(usage: dict, pause: float, tpm: int) -> None:
+    """Wait long enough that the tokens just used stay under the tokens-per-minute limit."""
+    tokens = (usage or {}).get('total_tokens') or sum((usage or {}).get(k, 0) or 0
+                                                       for k in ('prompt_tokens', 'completion_tokens'))
+    time.sleep(max(pause, tokens / max(tpm, 1) * 60))
+
+
+def run_answers(base_assistant, cases, config_names, judge: bool, pause: float, tpm: int) -> dict:
     from ..answer import groq_chat_model
     from ..assistant import PolicyAssistant
+    from ..telemetry import estimate_cost
     from .judge import judge_answer
     output = {}
     for name in config_names:
@@ -109,20 +120,26 @@ def run_answers(base_assistant, cases, config_names, judge: bool, pause: float) 
         assistant = PolicyAssistant(settings, embeddings=base_assistant.embeddings, reranker=base_assistant.reranker)
         assert assistant.start()['status'] == 'ready'
         judge_llm = groq_chat_model(settings, max_tokens=1500, reasoning_effort='low') if judge else None
+        prices = (settings.price_input_per_million, settings.price_output_per_million)
         rows = []
         for number, case in enumerate(cases, 1):
             result = _ask_with_retry(assistant, case, pause)
-            row = {'case': _case_dict(case), 'result': _trim(result), 'metrics': answer_case_metrics(case, result)}
+            row = {'case': _case_dict(case), 'result': _trim(result), 'metrics': answer_case_metrics(case, result),
+                   'cost_usd': estimate_cost(result.get('usage') or {}, *prices)}
+            _paced_sleep(result.get('usage'), pause, tpm)
             if judge and result['status'] == 'document_answer':
-                time.sleep(pause)
                 try:
                     row['judge'] = judge_answer(judge_llm, case.question, result)
+                    _paced_sleep(row['judge'].get('usage'), pause, tpm)
                 except Exception as error:  # a failed grade is recorded, not fatal
                     row['judge_error'] = type(error).__name__
+                    time.sleep(30)
             rows.append(row)
             print(f'  [{name}] {number}/{len(cases)} {case.id}: {result["status"]}', flush=True)
-            time.sleep(pause)
-        output[name] = {'config': CONFIGS[name].label(), 'summary': summarize_answers(rows), 'rows': rows}
+        summary = summarize_answers(rows)
+        costs = [row['cost_usd'] for row in rows if row['cost_usd'] is not None and row['result'].get('usage')]
+        summary['mean_cost_usd'] = round(sum(costs) / len(costs), 6) if costs else None
+        output[name] = {'config': CONFIGS[name].label(), 'summary': summary, 'rows': rows}
     return output
 
 
@@ -161,14 +178,16 @@ def write_markdown(path: Path, report: dict) -> None:
                   'share of cited pages that are labelled answer or supporting pages. Judge: share of answer points an '
                   'LLM grader marked fully supported by their cited excerpts.', '',
                   '| Setup | Answered | Fact recall | All facts | Cites answer page | Citation precision | Correct refusals | '
-                  'Judge supported | p50 latency | p95 latency | Prompt tokens |',
-                  '|---|---|---|---|---|---|---|---|---|---|---|']
+                  'Judge supported | p50 latency | p95 latency | Prompt tokens | Cost per answer |',
+                  '|---|---|---|---|---|---|---|---|---|---|---|---|']
         for name, item in answers.items():
             s = item['summary']
+            cost = '–' if s.get('mean_cost_usd') is None else f'${s["mean_cost_usd"]:.4f}'
             lines.append(f'| {name} | {_pct(s["answer_rate"])} | {_pct(s["fact_recall"])} | {_pct(s["all_facts_rate"])} | '
                          f'{_pct(s["answer_page_cited_rate"])} | {_pct(s["citation_precision"])} | '
                          f'{_pct(s["correct_refusal_rate"])} | {_pct(s["judge_supported_point_rate"])} | '
-                         f'{_num(s["p50_latency_s"], 1)} s | {_num(s["p95_latency_s"], 1)} s | {_num(s["mean_prompt_tokens"])} |')
+                         f'{_num(s["p50_latency_s"], 1)} s | {_num(s["p95_latency_s"], 1)} s | {_num(s["mean_prompt_tokens"])} | '
+                         f'{cost} |')
         lines.append('')
         for name, item in answers.items():
             lines.append(f'- **{name}** statuses: ' + ', '.join(f'{k} {v}' for k, v in item['summary']['status_counts'].items()))
@@ -208,13 +227,13 @@ def main(args) -> int:
         else:
             print('Answers')
             report['answers'] = run_answers(assistant, cases, [n for n in args.answer_configs.split(',') if n],
-                                            args.judge, args.pause)
+                                            args.judge, args.pause, args.tpm)
     out = settings.path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')
     kind = 'retrieval' if 'answers' not in report else 'full'
     (out / f'{stamp}-{kind}.json').write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str) + '\n')
-    if not args.limit and not args.only:
+    if not args.limit and not args.only and not args.no_markdown:
         write_markdown(settings.path('evaluation/RESULTS.md'), report)
         print('Wrote evaluation/RESULTS.md')
     return 0
