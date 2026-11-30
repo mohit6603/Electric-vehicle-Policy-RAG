@@ -21,12 +21,16 @@ def unique(items: list[str]) -> list[str]:
 
 
 def retrieval_case_metrics(case: Case, ranked_pages: list[str], context_pages: list[str], context_chars: int,
-                           status: str) -> dict:
-    """ranked_pages: pages of the top search hits in order (deep list, e.g. 10 chunks)."""
+                           status: str, prompt_tokens: int | None = None, fits: bool | None = None,
+                           left_out: int = 0) -> dict:
+    """ranked_pages: pages of the top search hits in order (deep list, e.g. 10 chunks).
+    fits: whether the request would pass Groq's size limit; evidence in a request that doesn't fit never
+    reaches the model, so it counts as zero in delivered_gold_recall."""
     answer = set(case.answer_pages)
     pages = unique(ranked_pages)
     rank = first_rank(pages, answer)
     context = set(context_pages)
+    gold_recall = len(case.gold_pages & context) / len(case.gold_pages)
     return {
         'status': status,
         'first_answer_rank': rank,
@@ -35,9 +39,13 @@ def retrieval_case_metrics(case: Case, ranked_pages: list[str], context_pages: l
         'hit@5': rank is not None and rank <= 5,
         'mrr@10': 1 / rank if rank and rank <= 10 else 0.0,
         'context_answer_recall': len(answer & context) / len(answer),
-        'context_gold_recall': len(case.gold_pages & context) / len(case.gold_pages),
+        'context_gold_recall': gold_recall,
         'context_pages': len(context),
         'context_chars': context_chars,
+        'prompt_tokens': prompt_tokens,
+        'fits_request': fits,
+        'delivered_gold_recall': gold_recall if fits is not False else 0.0,
+        'left_out_pages': left_out,
     }
 
 
@@ -81,6 +89,13 @@ def summarize_retrieval(rows: list[dict]) -> dict:
         'mean_context_pages': _rate(retrieved, 'context_pages'),
         'mean_context_chars': _rate(retrieved, 'context_chars'),
         'p95_context_chars': percentile([row['context_chars'] for row in retrieved], 95),
+        'fits_rate': _rate(rows, 'fits_request'),
+        'context_limit_cases': sum(row['status'] == 'context_limit' for row in rows),
+        'delivered_gold_recall': _rate(rows, 'delivered_gold_recall'),
+        'mean_prompt_tokens': _rate(rows, 'prompt_tokens'),
+        'p95_prompt_tokens': percentile([row.get('prompt_tokens') for row in rows], 95),
+        'max_prompt_tokens': max((row['prompt_tokens'] for row in rows if row.get('prompt_tokens')), default=None),
+        'mean_left_out_pages': _rate(retrieved, 'left_out_pages'),
     }
 
 

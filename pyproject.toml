@@ -8,6 +8,7 @@ dependencies = [
     "chromadb==1.0.20",
     "fastembed==0.9.1",
     "gradio==5.31.0",
+    "huggingface-hub==0.34.4",
     "langchain==0.3.25",
     "langchain-chroma==0.2.6",
     "langchain-core==0.3.76",
@@ -16,6 +17,7 @@ dependencies = [
     "pypdf==6.1.1",
     "python-dotenv==1.1.0",
     "rank-bm25==0.2.2",
+    "tokenizers==0.22.0",
 ]
 
 [project.scripts]

@@ -6,10 +6,12 @@ exception text, prompts or keys.
 """
 from __future__ import annotations
 
+import math
 import re
+import time
 from collections.abc import Callable, Iterator
 
-from .answer import Answerer, MissingKeyError, groq_chat_model, groq_key_available
+from .answer import TOO_LARGE, Answerer, MissingKeyError, groq_chat_model, groq_key_available
 from .config import Settings
 from .corpus import Corpus
 from .embeddings import EmbeddingError, FastEmbedEmbeddings
@@ -19,9 +21,13 @@ from .index import IndexStateError, build_index, index_exists, open_index
 from .retrieval import Reranker, Retriever
 from .routing import canonical_jurisdiction, focus_question, route_question, screen_question
 from .telemetry import RequestLog, Timer
+from .tokens import TokenCounter
 
 MAX_QUESTION_CHARS = 2000
 MAX_COMPARE = 3
+# On a per-minute 429, wait as long as Groq asks (up to this) and retry, instead of failing the question.
+MAX_RATE_LIMIT_WAIT_S = 75
+RATE_LIMIT_RETRIES = 2
 
 REPLY_FIELDS = ('status', 'answer', 'sources', 'points', 'jurisdiction', 'verification_cutoff',
                 'current_entitlement_answers_allowed', 'model', 'usage', 'reason', 'retryable', 'diagnostics')
@@ -40,6 +46,7 @@ class PolicyAssistant:
         if reranker is True:
             reranker = Reranker(s.reranker_model, s.model_cache_dir) if s.retrieval.rerank else None
         self.reranker = reranker or None
+        self.count_tokens = TokenCounter(s.tokenizer_repo, s.model_cache_dir)
         self.log = request_log or RequestLog(s.log_path, s.log_requests, s.log_questions,
                                              s.price_input_per_million, s.price_output_per_million)
         self.corpus: Corpus | None = None
@@ -94,12 +101,14 @@ class PolicyAssistant:
         retryable = False
         if code in (401, 403):
             status, message = 'authentication_error', 'Groq rejected the credentials. Check GROQ_API_KEY and model access, then retry.'
+        elif code == 429 and result.get('limit_window') == 'day':
+            status, message = 'rate_limited', ("Today's Groq allowance for this model is used up. It renews within "
+                                               '24 hours; a larger Groq plan raises it.')
         elif code == 429:
             status, message = 'rate_limited', 'Groq usage is currently limited. Wait for the allowance to recover, then retry.'
             retryable = True
         elif code == 413:
-            status, message = 'request_too_large', ('The request exceeds the Groq limit. Ask about one benefit at a '
-                                                    'time. Required evidence was not truncated.')
+            status, message = 'request_too_large', TOO_LARGE
         elif kind == 'APITimeoutError':
             status, message = 'model_timeout', 'Groq did not answer in time. Check the connection and retry.'
             retryable = True
@@ -108,7 +117,8 @@ class PolicyAssistant:
             retryable = True
         else:
             status, message = 'model_error', 'Groq rejected the request. Check the configured model and settings.'
-        diagnostic = {'phase': 'generation', 'error_type': kind, 'http_status': code}
+        diagnostic = {'phase': 'generation', 'error_type': kind, 'http_status': code,
+                      **{key: result[key] for key in ('limit_window', 'retry_after_s') if key in result}}
         self.last_diagnostic = diagnostic
         return self.reply(status, message, result['jurisdiction'], retryable=retryable, diagnostics=diagnostic,
                           usage=result.get('usage', {}))
@@ -158,8 +168,9 @@ class PolicyAssistant:
                                     self.settings.index_dir, self.settings.collection_name)
         except Exception as error:
             return self.failure(error, 'index')
-        self.retriever = Retriever(self.corpus, self.store, self.settings.retrieval, reranker=self.reranker)
-        self.answerer = Answerer(self.corpus, self.settings, self.llm_factory)
+        self.retriever = Retriever(self.corpus, self.store, self.settings.retrieval, reranker=self.reranker,
+                                   count_tokens=self.count_tokens)
+        self.answerer = Answerer(self.corpus, self.settings, self.llm_factory, self.count_tokens)
         self.index_ready = True
         return self.reply('ready', 'Saved policy index opened. No corpus embedding or Groq call was needed.')
 
@@ -246,11 +257,23 @@ class PolicyAssistant:
                               'seed_chunk_ids': retrieval.get('seed_chunk_ids', []),
                               'context_page_ids': context_pages,
                               'context_pages': len(context_pages),
-                              'context_chars': sum(len(doc.page_content) for doc in retrieval.get('context_docs', []))}
+                              'context_chars': sum(len(doc.page_content) for doc in retrieval.get('context_docs', [])),
+                              'context_tokens': retrieval.get('context_tokens'),
+                              'left_out_page_ids': [item['page_id'] for item in retrieval.get('left_out_pages', [])]}
             if retrieval['status'] == 'retrieved':
                 yield 'progress', f'Reading {len(context_pages)} pages and writing a cited answer'
-            with timer.phase('generation_s'):
-                answer = self.answerer.answer(retrieval, question)
+            for attempt in range(RATE_LIMIT_RETRIES + 1):
+                with timer.phase('generation_s'):
+                    answer = self.answerer.answer(retrieval, question)
+                wait = answer.get('retry_after_s')
+                if (answer.get('limit_window') != 'minute' or wait is None or wait > MAX_RATE_LIMIT_WAIT_S
+                        or attempt == RATE_LIMIT_RETRIES):
+                    break
+                # Groq's free plan allows 8,000 tokens a minute, about one question; wait it out, visibly.
+                yield 'progress', f'Waiting {math.ceil(wait)} s for the Groq per-minute limit'
+                with timer.phase('rate_limit_wait_s'):
+                    time.sleep(wait)
+            retrieval_info['prompt_tokens_estimate'] = answer.get('prompt_tokens_estimate')
         except Exception as error:
             return self.failure(error, 'retrieval_or_answer', jurisdiction)
         if answer['status'] == 'model_error':
@@ -265,9 +288,9 @@ class PolicyAssistant:
         for key in REPLY_FIELDS:
             if key in answer:
                 result[key] = answer[key]
-        if result['status'] in ('no_evidence', 'context_limit', 'citation_error'):
-            result['diagnostics'] = {'phase': 'generation' if result['status'] == 'citation_error' else 'retrieval',
-                                     'reason': result['status']}
+        if result['status'] in ('no_evidence', 'context_limit', 'citation_error', 'request_too_large'):
+            phase = 'retrieval' if result['status'] in ('no_evidence', 'context_limit') else 'generation'
+            result['diagnostics'] = {'phase': phase, 'reason': result['status']}
             self.last_diagnostic = result['diagnostics']
         return result
 

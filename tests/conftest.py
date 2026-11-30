@@ -13,6 +13,7 @@ from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 
 os.environ['EV_RAG_LOG_REQUESTS'] = '0'
+os.environ['EV_RAG_TOKENIZER'] = 'none'  # offline: use the character estimate, never download a tokenizer
 os.environ.setdefault('EV_RAG_INDEX_DIR', tempfile.mkdtemp(prefix='ev-rag-test-index-'))
 
 from ev_policy_rag.config import RetrievalConfig, Settings  # noqa: E402
@@ -65,8 +66,9 @@ def scripted_llm(make_reply):
 
 @pytest.fixture(scope='session')
 def settings():
+    # No token budget here; budgets are tested with explicit sizes in test_retrieval.py.
     return Settings(root=ROOT, log_requests=False,
-                    retrieval=RetrievalConfig(mode='hybrid', seed_k=4, rerank=False))
+                    retrieval=RetrievalConfig(mode='hybrid', seed_k=4, rerank=False, max_context_tokens=None))
 
 
 @pytest.fixture(scope='session')

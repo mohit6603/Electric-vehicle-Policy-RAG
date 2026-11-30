@@ -424,6 +424,7 @@ dependencies = [
     { name = "chromadb" },
     { name = "fastembed" },
     { name = "gradio" },
+    { name = "huggingface-hub" },
     { name = "langchain" },
     { name = "langchain-chroma" },
     { name = "langchain-core" },
@@ -432,6 +433,7 @@ dependencies = [
     { name = "pypdf" },
     { name = "python-dotenv" },
     { name = "rank-bm25" },
+    { name = "tokenizers" },
 ]
 
 [package.dev-dependencies]
@@ -449,6 +451,7 @@ requires-dist = [
     { name = "chromadb", specifier = "==1.0.20" },
     { name = "fastembed", specifier = "==0.9.1" },
     { name = "gradio", specifier = "==5.31.0" },
+    { name = "huggingface-hub", specifier = "==0.34.4" },
     { name = "langchain", specifier = "==0.3.25" },
     { name = "langchain-chroma", specifier = "==0.2.6" },
     { name = "langchain-core", specifier = "==0.3.76" },
@@ -457,6 +460,7 @@ requires-dist = [
     { name = "pypdf", specifier = "==6.1.1" },
     { name = "python-dotenv", specifier = "==1.1.0" },
     { name = "rank-bm25", specifier = "==0.2.2" },
+    { name = "tokenizers", specifier = "==0.22.0" },
 ]
 
 [package.metadata.requires-dev]

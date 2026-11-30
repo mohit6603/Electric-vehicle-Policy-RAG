@@ -83,7 +83,8 @@ class RequestLog:
                  'cost_usd': estimate_cost(usage, *self.prices),
                  'question_sha256': text_hash(question or ''), 'question_chars': len(question or ''),
                  'retrieval': {key: value for key, value in (reply.get('retrieval') or {}).items()
-                               if key in ('mode', 'seed_page_ids', 'context_chars', 'context_pages')},
+                               if key in ('mode', 'seed_page_ids', 'context_chars', 'context_pages', 'context_tokens',
+                                          'prompt_tokens_estimate', 'left_out_page_ids')},
                  **extra}
         if self.log_questions:
             entry['question'] = question
