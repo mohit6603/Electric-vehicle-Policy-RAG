@@ -213,8 +213,11 @@ def result_card(result: dict, title: str = 'Answer', compact: bool = False) -> s
     timings = result.get('timings') or {}
     retrieval = result.get('retrieval') or {}
     if not compact and result['status'] == 'document_answer' and timings.get('total_s'):
+        left_out = len(retrieval.get('left_out_page_ids') or [])
+        note = (f' {left_out} lower-priority page{"s" if left_out != 1 else ""} left out to fit the request limit.'
+                if left_out else '')
         parts.append(f'<p class="wb-foot">Answered in {timings["total_s"]:.1f} s from '
-                     f'{retrieval.get("context_pages", "?")} pages.</p>')
+                     f'{retrieval.get("context_pages", "?")} pages.{note}</p>')
     return f'<div class="wb-card">{"".join(parts)}</div>'
 
 

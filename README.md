@@ -22,7 +22,7 @@ instead of guessing.
 | **Search quality** | Right page ranked first in **83.7%** of test questions, up from 75.5% with the original pipeline |
 | **Evidence coverage** | **100%** of the pages an answer needs reach the model, up from 98.0% |
 | **Safety** | Every citation checked by code; 13 test questions it should refuse, from off-topic to prompt injection |
-| **Tests** | 84 automated tests, run on every push by GitHub Actions, about 20 seconds, no API key needed |
+| **Tests** | 93 automated tests, run on every push by GitHub Actions, about 20 seconds, no API key needed |
 | **Cost** | Free local search; answers use Groq `gpt-oss-120b` at $0.15 / $0.60 per million input / output tokens |
 
 **Guides:** [How it works](docs/ARCHITECTURE.md) · [How quality is measured](docs/EVALUATION.md) ·
@@ -157,7 +157,7 @@ to Groq. Keep `.env` private: it is listed in `.gitignore`.
 
 ```text
 Electric-vehicle-Policy-RAG/
-├── src/ev_policy_rag/          The application (3,565 lines)
+├── src/ev_policy_rag/          The application (3,882 lines)
 │   ├── ingest/                 PDF pages → linked pages → chunks, with fact checks per state
 │   ├── corpus.py               Loads chunks, pages and rules; refuses anything that changed
 │   ├── embeddings.py           FastEmbed wrapper with nomic's search prefixes
@@ -172,7 +172,7 @@ Electric-vehicle-Policy-RAG/
 │   ├── telemetry.py            Timing, tokens and cost for each request
 │   ├── evaluation/             Test-set metrics, AI grader, formal team evaluation
 │   └── cli.py                  The `ev-rag` command
-├── tests/                      84 tests (716 lines), offline
+├── tests/                      93 tests (841 lines), offline
 ├── data/
 │   ├── policies/               The 34 original PDFs
 │   ├── ocr/                    AI-assisted OCR text for 49 scanned or Hindi/Marathi pages
@@ -189,7 +189,7 @@ Electric-vehicle-Policy-RAG/
 ## Testing
 
 ```sh
-uv run pytest            # 84 tests in about 20 seconds
+uv run pytest            # 93 tests in about 20 seconds
 uv run ruff check src tests
 ```
 

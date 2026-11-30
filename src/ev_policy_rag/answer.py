@@ -13,12 +13,15 @@ from langchain.prompts import ChatPromptTemplate
 from langchain.schema.output_parser import OutputParserException
 from pydantic import BaseModel, ConfigDict, Field
 
-from .config import Settings
+from .config import ANSWER_ALLOWANCE_TOKENS, Settings
 from .corpus import Corpus
 from .guards import guard_after_answer
 from .hashing import text_hash
+from .tokens import TEMPLATE_TOKENS, estimate_tokens
 
 NOT_ESTABLISHED = 'The available documents do not establish an answer to this question.'
+TOO_LARGE = ('This question needs more evidence than one Groq request allows. Ask about one benefit at a time. '
+             'No required page was dropped.')
 
 
 class PolicyPoint(BaseModel):
@@ -128,7 +131,35 @@ def label_evidence(corpus: Corpus, retrieval: dict) -> tuple[str, dict]:
     return '\n\n'.join(passages), sources
 
 
-COMPARISON = re.compile(r'([<>]=?)\s*(?=(?:Rs\.?|INR|₹)?\s*\d)')
+def rate_limit_info(error) -> dict:
+    """For a 429: the wait Groq asks for, and whether the per-minute or the daily allowance ran out."""
+    response = getattr(error, 'response', None)
+    if getattr(error, 'status_code', None) != 429 or response is None:
+        return {}
+    try:
+        wait = float(response.headers.get('retry-after', ''))
+    except ValueError:
+        wait = None
+    text = str(error).lower()
+    return {'retry_after_s': wait, 'limit_window': 'day' if 'per day' in text or '(tpd)' in text else 'minute'}
+
+
+def build_prompt(corpus: Corpus, retrieval: dict, question: str):
+    """The exact prompt sent to Groq, and the S-labelled sources it cites."""
+    context, sources = label_evidence(corpus, retrieval)
+    prompt = answer_prompt.invoke({
+        'question': question.strip(), 'jurisdiction': retrieval['jurisdiction'],
+        'cutoff': retrieval['verification_cutoff'], 'version_note': retrieval['version_note'],
+        'context': context, 'format_instructions': answer_parser.get_format_instructions()})
+    return prompt, sources
+
+
+def prompt_tokens(prompt, count_tokens: Callable[[str], int] = estimate_tokens) -> int:
+    """Prompt tokens as Groq counts them: every message plus the chat template."""
+    return sum(count_tokens(message.content) for message in prompt.to_messages()) + TEMPLATE_TOKENS
+
+
+COMPARISON =re.compile(r'([<>]=?)\s*(?=(?:Rs\.?|INR|₹)?\s*\d)')
 COMPARISON_WORDS = {'<': ' less than ', '>': ' more than ', '<=': ' at most ', '>=': ' at least '}
 
 
@@ -199,10 +230,12 @@ def render_answer(points: list[dict], sources: dict, jurisdiction: str, cutoff: 
 class Answerer:
     """Turns retrieved evidence into a validated answer. llm_factory is injectable for tests."""
 
-    def __init__(self, corpus: Corpus, settings: Settings, llm_factory: Callable | None = None):
+    def __init__(self, corpus: Corpus, settings: Settings, llm_factory: Callable | None = None,
+                 count_tokens: Callable[[str], int] = estimate_tokens):
         self.corpus = corpus
         self.settings = settings
         self.llm_factory = llm_factory or (lambda: groq_chat_model(settings))
+        self.count_tokens = count_tokens
 
     def answer(self, retrieval: dict, question: str) -> dict:
         from groq import APIError
@@ -215,20 +248,25 @@ class Answerer:
         if not retrieval['context_docs']:
             result.update(status='not_established', answer=NOT_ESTABLISHED)
             return result
-        context, sources = label_evidence(self.corpus, retrieval)
+        prompt, sources = build_prompt(self.corpus, retrieval, question)
+        result['prompt_tokens_estimate'] = tokens = prompt_tokens(prompt, self.count_tokens)
+        # Groq adds the expected answer length to the prompt when it checks the per-minute limit. Refuse here
+        # only with an exact count; an estimate can overcount, and Groq's own 413 ends the same way.
+        exact = getattr(self.count_tokens, 'exact', False)
+        if exact and tokens + ANSWER_ALLOWANCE_TOKENS > self.settings.max_request_tokens:
+            result.update(status='request_too_large', answer=TOO_LARGE)  # don't send what Groq would reject
+            return result
         try:
             llm = self.llm_factory()
         except MissingKeyError as error:
             result.update(status='configuration_error', answer=str(error))
             return result
         try:
-            response = (answer_prompt | llm).invoke({
-                'question': question.strip(), 'jurisdiction': retrieval['jurisdiction'],
-                'cutoff': retrieval['verification_cutoff'], 'version_note': retrieval['version_note'],
-                'context': context, 'format_instructions': answer_parser.get_format_instructions()})
+            response = llm.invoke(prompt)
         except APIError as error:
             result.update(status='model_error', answer='The answer service could not complete the request.',
-                          error_type=type(error).__name__, http_status=getattr(error, 'status_code', None))
+                          error_type=type(error).__name__, http_status=getattr(error, 'status_code', None),
+                          **rate_limit_info(error))
             return result
         result['usage'] = response.response_metadata.get('token_usage', {}) or {}
         try:
