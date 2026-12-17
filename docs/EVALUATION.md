@@ -71,16 +71,17 @@ a formal accuracy score.
 
 ## Search results
 
-Six setups were compared on the same 49 questions (run on an Apple-silicon laptop CPU):
+Seven setups were compared on the same 49 questions (run 2026-12-17 on an Apple-silicon laptop CPU):
 
 | Setup | Hit@1 | Hit@3 | Hit@5 | MRR@10 | Evidence coverage | Avg pages | Avg chars | Search time |
 |---|---|---|---|---|---|---|---|---|
-| **Original**: meaning search, 1 result | 75.5% | 95.9% | 98.0% | 0.855 | 98.0% | 9.0 | 17,466 | 0.07 s |
-| Meaning search, 4 results | 75.5% | 95.9% | 98.0% | 0.855 | 98.0% | 12.0 | 23,398 | 0.07 s |
-| Meaning + keyword, 4 results | 77.5% | 98.0% | 98.0% | 0.867 | 100% | 11.6 | 22,547 | 0.07 s |
-| + re-ranking, 4 results | 83.7% | 95.9% | 98.0% | 0.900 | 100% | 11.3 | 22,188 | 1.02 s |
-| + re-ranking, 4 results, no core pages | 83.7% | 95.9% | 98.0% | 0.900 | 100% | 9.9 | 19,337 | 1.05 s |
-| **+ re-ranking, 2 results (default)** | **83.7%** | 95.9% | 98.0% | **0.900** | **100%** | 9.5 | 18,385 | 1.07 s |
+| **Original**: meaning search, 1 result | 75.5% | 95.9% | 98.0% | 0.855 | 98.0% | 9.0 | 17,466 | 0.06 s |
+| Meaning search, 4 results | 75.5% | 95.9% | 98.0% | 0.855 | 98.0% | 12.0 | 23,398 | 0.06 s |
+| Meaning + keyword, 4 results | 77.5% | 98.0% | 98.0% | 0.867 | 100% | 11.6 | 22,547 | 0.04 s |
+| + re-ranking, 4 results | 83.7% | 95.9% | 98.0% | 0.900 | 100% | 11.3 | 22,188 | 0.97 s |
+| + re-ranking, 4 results, no core pages | 83.7% | 95.9% | 98.0% | 0.900 | 100% | 9.9 | 19,337 | 0.97 s |
+| + re-ranking, 2 results | 83.7% | 95.9% | 98.0% | 0.900 | 100% | 9.5 | 18,385 | 0.97 s |
+| **+ 5,800-token evidence budget (default)** | **83.7%** | 95.9% | 98.0% | **0.900** | 98.0% | 8.2 | 15,430 | 0.97 s |
 
 What this shows:
 
@@ -94,6 +95,11 @@ What this shows:
 5. **The hand-listed core pages are a safety net.** With good search they no longer change these numbers, but
    they guarantee that amendments such as PM E-DRIVE's August 2026 update are always read, even when search
    ranks an older amendment first.
+6. **A token budget keeps every request under Groq's limit.** Without one, only 63.3% of questions fit Groq's
+   8,000-token request limit (prompt plus a 1,000-token answer allowance) and the largest prompt was 11,099
+   tokens. Capping evidence at 5,800 tokens fits 98.0%, with the largest prompt at 6,798 tokens, by leaving
+   out 1.2 lower-priority pages on average. Smaller budgets cost coverage: 5,000 tokens kept 85.7%. Full table:
+   [evaluation/RESULTS.md](../evaluation/RESULTS.md).
 
 ### By jurisdiction (right page first)
 
@@ -114,7 +120,9 @@ What this shows:
 Madhya Pradesh retrofit question where it is 6th. Usually a neighbouring page of the same document, or a similar
 document, ranks just above it. For example, PM E-DRIVE's March and August 2026 amendments both contain an e-2W
 table. Because neighbours, linked pages and core pages are added afterwards, the right page still reaches the
-model in every case, which is why evidence coverage stays at 100%.
+model in every case without a token budget. With the budget, 48 of 49 questions keep all their labelled pages;
+the Delhi N2 trucks question needs more than 5,800 tokens for its best match and required pages, so the app
+asks for a narrower question instead of cutting them. That is the 2.0% gap in evidence coverage.
 
 ### Choosing the re-ranker
 

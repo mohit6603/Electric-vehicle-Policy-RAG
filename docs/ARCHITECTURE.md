@@ -189,10 +189,18 @@ flowchart TD
     R["+ the state's core pages<br/>(policy period, latest amendment)"] --> L
     N --> L["Follow required links until complete<br/>conditions · amendments · policy period"]
     L --> X["Remove text a later amendment replaced<br/>(33 recorded spans)"]
-    X --> B{"Over 50,000<br/>characters?"}
-    B -- yes --> STOP["Ask to narrow the question<br/>(nothing is silently dropped)"]
-    B -- no --> OUT["Evidence for the model<br/>average 9.5 pages · 18.4k chars"]
+    X --> B{"Fits the 5,800-token<br/>evidence budget?"}
+    B -- "best match alone<br/>does not fit" --> STOP["Ask to narrow the question<br/>(required pages are never cut)"]
+    B -- "yes, after leaving out<br/>lower-priority groups" --> OUT["Evidence for the model<br/>average 8.2 pages · 15.4k chars"]
 ```
+
+**The token budget.** Groq rejects a request whose prompt plus expected answer passes its 8,000 tokens-per-minute
+limit (free plan). With about 1,000 tokens kept for the answer, evidence is capped at 5,800 tokens (counted with the model's own tokenizer). Pages are
+added in priority groups: the best match, then each core page, then the other starting page, then neighbours.
+Every group brings the pages it requires, and a group that does not fit is left out whole, so a page never
+arrives without its amendments or conditions. If the best match and its required pages alone are too large,
+the app asks for a narrower question. On the test set this fits 98.0% of questions, up from 63.3% without a
+budget, and leaves out 1.2 lower-priority pages on average. `EV_RAG_CONTEXT_TOKENS` raises it on a larger plan.
 
 **Worked example.** *"What L1/L2 two-wheeler incentive percentage and per-vehicle cap does the policy state?"*
 for Maharashtra:
@@ -203,10 +211,11 @@ for Maharashtra:
 | Policy p17 | Second-best match; also the neighbour of p18 |
 | Policy p19 (conditions) | Neighbour of p18, and required as its conditions page |
 | Corrigendum p2 | Replaces section 4.2(1) on p19; also a core page |
-| Policy p16, Guidelines (June) p2–p4, Guidelines (July) p1 | Core pages for Maharashtra |
+| Policy p16, Guidelines (June) p2–p4 | Core pages for Maharashtra |
+| ~~Guidelines (July) p1~~ | Core page, but left out: its 891 tokens would pass the budget |
 
 The 411 characters of section 4.2(1) on page 19 are cut out because the corrigendum replaced them, so p19 is
-sent as two excerpts. Total: 9 pages in 10 excerpts, 19,495 characters.
+sent as two excerpts. Total: 8 pages in 9 excerpts, 17,429 characters (5,674 tokens).
 
 Every excerpt is re-checked against its original page (same text, same fingerprint) before it goes to the model.
 
