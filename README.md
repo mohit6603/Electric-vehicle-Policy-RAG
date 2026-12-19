@@ -1,6 +1,9 @@
 # ⚡ EV Policy Assistant
 
 [![CI](https://github.com/mohit6603/Electric-vehicle-Policy-RAG/actions/workflows/ci.yml/badge.svg)](https://github.com/mohit6603/Electric-vehicle-Policy-RAG/actions/workflows/ci.yml)
+[![Publish image](https://github.com/mohit6603/Electric-vehicle-Policy-RAG/actions/workflows/publish-image.yml/badge.svg)](https://github.com/mohit6603/Electric-vehicle-Policy-RAG/actions/workflows/publish-image.yml)
+
+**[Try the live app](https://ev-policy-assistant.salmonriver-c47c310c.centralindia.azurecontainerapps.io/)**, hosted on Azure Container Apps.
 
 **Ask a question about an Indian electric-vehicle policy and get an answer where every sentence links to the
 exact government PDF page it came from.**
@@ -20,9 +23,11 @@ instead of guessing.
 | **Coverage** | 8 states and the Central PM E-DRIVE scheme: Maharashtra, Tamil Nadu, Uttar Pradesh, Delhi, Gujarat, Telangana, Karnataka, Madhya Pradesh |
 | **Documents** | 34 government PDFs → 308 pages read → 804 searchable chunks (49 scanned or Hindi/Marathi pages read with AI-assisted OCR) |
 | **Search quality** | Right page ranked first in **83.7%** of test questions, up from 75.5% with the original pipeline |
-| **Evidence coverage** | **100%** of the pages an answer needs reach the model, up from 98.0% |
+| **Evidence coverage** | **98.0%** of the pages an answer needs reach the model within Groq's 8,000-token limit, up from 71.4% |
+| **Request size** | **98.0%** of questions fit Groq's limit, up from 73.5%; the largest prompt fell from 10,908 to 6,798 tokens |
 | **Safety** | Every citation checked by code; 13 test questions it should refuse, from off-topic to prompt injection |
-| **Tests** | 84 automated tests, run on every push by GitHub Actions, about 20 seconds, no API key needed |
+| **Tests** | 93 automated tests, run on every push by GitHub Actions, about 20 seconds, no API key needed |
+| **Live app** | [Running on Azure Container Apps](https://ev-policy-assistant.salmonriver-c47c310c.centralindia.azurecontainerapps.io/) from a 1.1 GB image that GitHub Actions builds and publishes. It sleeps when idle to stay within Azure's free allowance, so the first visit after a quiet spell takes about 75 seconds |
 | **Cost** | Free local search; answers use Groq `gpt-oss-120b` at $0.15 / $0.60 per million input / output tokens |
 
 **Guides:** [How it works](docs/ARCHITECTURE.md) · [How quality is measured](docs/EVALUATION.md) ·
@@ -82,7 +87,8 @@ In simple steps:
 5. **Search.** Meaning-based search and keyword search each pick 20 candidates; the lists are merged and a
    cross-encoder re-ranks them. The top 2 chunks are the starting points.
 6. **Collect the evidence.** Each starting page brings its neighbours and every page it must be read with.
-   On average the model sees 9.5 pages (about 18,000 characters).
+   Evidence is capped at 5,800 tokens so the request fits Groq's 8,000-token limit; the best match and the
+   pages it requires are never cut. On average the model sees 8.2 pages (about 15,400 characters).
 7. **Write and check the answer.** Groq's `gpt-oss-120b` returns 1–6 short points, each citing evidence
    labels such as S3. Code verifies every label, attaches the exact excerpt and builds the PDF page link.
 
@@ -93,12 +99,16 @@ More detail, with a diagram for each stage: [docs/ARCHITECTURE.md](docs/ARCHITEC
 Measured on a 62-question test set: 49 questions across all 9 jurisdictions with known answer pages and 138
 expected facts, plus 13 questions it should refuse. Full method and tables: [docs/EVALUATION.md](docs/EVALUATION.md).
 
-| Search setup | Right page 1st | Right page in top 3 | Evidence coverage | Evidence size | Search time |
-|---|---|---|---|---|---|
-| Original: meaning search only, 1 result | 75.5% | 95.9% | 98.0% | 17.5k chars | 0.07 s |
-| Meaning + keyword search, 4 results | 77.5% | 98.0% | 100% | 22.5k chars | 0.07 s |
-| **+ re-ranking, 2 results (default)** | **83.7%** | 95.9% | **100%** | 18.4k chars | 1.07 s |
+| Search setup | Right page 1st | Right page in top 3 | Evidence coverage | Fits Groq's limit | Evidence size | Search time |
+|---|---|---|---|---|---|---|
+| Original: meaning search only, 1 result | 75.5% | 95.9% | 98.0% | 73.5% | 17.5k chars | 0.06 s |
+| Meaning + keyword search, 4 results | 77.5% | 98.0% | 100% | 57.1% | 22.5k chars | 0.04 s |
+| + re-ranking, 2 results | 83.7% | 95.9% | 100% | 63.3% | 18.4k chars | 0.97 s |
+| **+ 5,800-token evidence budget (default)** | **83.7%** | 95.9% | 98.0% | **98.0%** | 15.4k chars | 0.97 s |
 
+- **Fitting Groq's limit:** without a budget, 27–43% of the questions were too large for Groq's 8,000-token
+  request limit. The 5,800-token evidence budget fits 98.0%; the one exception (Delhi N2 trucks)
+  needs more pages than the budget allows, so the app asks for a narrower question instead of cutting them.
 - **Biggest gains:** Maharashtra 5/7 → 7/7 and Tamil Nadu 6/7 → 7/7 questions with the right page first.
 - **Bigger isn't better:** two larger re-rankers (Jina turbo, BGE base 1 GB) scored 81.6%; BGE also took 9–12 s
   per question on a CPU, against about 1 s for the 80 MB model kept as default.
@@ -125,7 +135,8 @@ expected facts, plus 13 questions it should refuse. Full method and tables: [doc
 | [Pydantic](https://docs.pydantic.dev/) | 2 | Validates the model's JSON | Rejects malformed answers |
 | [Gradio](https://www.gradio.app/) | 5.31 | The web app | Quick to build, easy to host |
 | pytest · Ruff | 9.2 · 0.17 | Tests and code style | Fast, standard |
-| GitHub Actions · Docker | — | Runs tests on every push; packages the app | Free CI; runs anywhere |
+| GitHub Actions · Docker | — | Runs tests on every push; builds and publishes the app image | Free CI; runs anywhere |
+| [Azure Container Apps](https://learn.microsoft.com/azure/container-apps/) | — | Hosts the live app | HTTPS, secrets and restarts handled; no server to manage |
 
 ## Run it yourself
 
@@ -157,7 +168,7 @@ to Groq. Keep `.env` private: it is listed in `.gitignore`.
 
 ```text
 Electric-vehicle-Policy-RAG/
-├── src/ev_policy_rag/          The application (3,565 lines)
+├── src/ev_policy_rag/          The application (3,882 lines)
 │   ├── ingest/                 PDF pages → linked pages → chunks, with fact checks per state
 │   ├── corpus.py               Loads chunks, pages and rules; refuses anything that changed
 │   ├── embeddings.py           FastEmbed wrapper with nomic's search prefixes
@@ -172,7 +183,7 @@ Electric-vehicle-Policy-RAG/
 │   ├── telemetry.py            Timing, tokens and cost for each request
 │   ├── evaluation/             Test-set metrics, AI grader, formal team evaluation
 │   └── cli.py                  The `ev-rag` command
-├── tests/                      84 tests (716 lines), offline
+├── tests/                      93 tests (841 lines), offline
 ├── data/
 │   ├── policies/               The 34 original PDFs
 │   ├── ocr/                    AI-assisted OCR text for 49 scanned or Hindi/Marathi pages
@@ -182,14 +193,15 @@ Electric-vehicle-Policy-RAG/
 ├── evaluation/                 dev_cases.json (62 questions), RESULTS.md, raw results
 ├── docs/                       Architecture, evaluation and data guides; screenshot
 ├── EV Policy Assistant.ipynb   Step-by-step walkthrough of the pipeline
+├── deploy/                     Hosting guides: azure/ (the live app) and huggingface/
 ├── Dockerfile                  Container with models and index built in
-└── .github/workflows/ci.yml    Lint and tests on every push
+└── .github/workflows/          ci.yml: lint and tests on every push; publish-image.yml: image on version tags
 ```
 
 ## Testing
 
 ```sh
-uv run pytest            # 84 tests in about 20 seconds
+uv run pytest            # 93 tests in about 20 seconds
 uv run ruff check src tests
 ```
 
@@ -207,7 +219,13 @@ result every time. They check that:
 ## Put it online
 
 The `Dockerfile` downloads the models and builds the index while the image is built, so the app starts in
-seconds. To host it free on Hugging Face Spaces:
+seconds.
+
+**Azure Container Apps ([the live app](https://ev-policy-assistant.salmonriver-c47c310c.centralindia.azurecontainerapps.io/)).** Pushing a version tag such as `v0.2.0` makes GitHub Actions
+build the image and publish it to `ghcr.io/mohit6603/electric-vehicle-policy-rag`. Azure runs it on 2 vCPU and
+4 GiB with the Groq key stored as a secret. Commands, sizing and cost: [deploy/azure/README.md](deploy/azure/README.md).
+
+**Hugging Face Spaces (free).**
 
 1. Create a new Space with the **Docker** SDK and add `GROQ_API_KEY` under *Settings → Secrets*.
 2. Push this repository to the Space, using [deploy/huggingface/README.md](deploy/huggingface/README.md) as the

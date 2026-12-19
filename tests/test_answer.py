@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import httpx
 import pytest
 from groq import APITimeoutError, AuthenticationError, InternalServerError, RateLimitError
@@ -6,6 +8,7 @@ from conftest import chat_reply, labels_by_page, scripted_llm
 from ev_policy_rag.answer import Answerer, PolicyAnswer, PolicyPoint, checked_points, render_answer
 from ev_policy_rag.config import RetrievalConfig
 from ev_policy_rag.retrieval import Retriever
+from ev_policy_rag.tokens import estimate_tokens
 
 QUESTION = 'What L1/L2 two-wheeler incentive percentage and per-vehicle cap does the policy state?'
 
@@ -55,6 +58,29 @@ def test_abstention_is_passed_through(corpus, settings, retrieval):
     llm = scripted_llm(lambda text: chat_reply({'status': 'not_established', 'points': []}))
     result = Answerer(corpus, settings, llm).answer(retrieval, QUESTION)
     assert result['status'] == 'not_established' and not result['sources']
+
+
+class ExactCounter:
+    """Stands in for the real tokenizer: an exact count lets the answerer refuse before calling Groq."""
+    exact = True
+
+    def __call__(self, text):
+        return estimate_tokens(text)
+
+
+def test_request_over_the_groq_limit_is_refused_without_calling_groq(corpus, settings, retrieval):
+    def never():
+        raise AssertionError('Groq must not be called for a request it would reject.')
+    small_plan = replace(settings, max_request_tokens=2000)
+    result = Answerer(corpus, small_plan, never, ExactCounter()).answer(retrieval, QUESTION)
+    assert result['status'] == 'request_too_large' and result['prompt_tokens_estimate'] > 1000
+
+
+def test_estimated_counts_leave_the_size_decision_to_groq(corpus, settings, retrieval):
+    reply = chat_reply({'status': 'not_established', 'points': []})
+    result = Answerer(corpus, replace(settings, max_request_tokens=2000), scripted_llm(lambda text: reply)).answer(
+        retrieval, QUESTION)
+    assert result['status'] == 'not_established'
 
 
 def test_comparison_symbols_become_words():

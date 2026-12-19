@@ -1,5 +1,8 @@
 import json
 
+import httpx
+from groq import RateLimitError
+
 from conftest import chat_reply, labels_by_page
 from ev_policy_rag import assistant as assistant_module
 from ev_policy_rag.assistant import REPLY_FIELDS, PolicyAssistant
@@ -130,3 +133,30 @@ def test_percentile_and_timer():
     with timer.phase('x'):
         pass
     assert 'x' in timer.phases and timer.total() >= 0
+
+
+def _rate_limit(retry_after, message='Rate limit reached on tokens per minute (TPM): Limit 8000'):
+    request = httpx.Request('POST', 'https://api.groq.com/openai/v1/chat/completions')
+    response = httpx.Response(429, request=request, headers={'retry-after': str(retry_after)})
+    return RateLimitError(message, response=response, body=None)
+
+
+def test_per_minute_limit_is_waited_out_with_a_progress_message(make_assistant):
+    calls = []
+
+    def reply(text):
+        calls.append(text)
+        if len(calls) == 1:
+            raise _rate_limit(0.01)
+        return chat_reply({'status': 'not_established', 'points': []})
+    steps = list(make_assistant(reply).ask_steps('Delhi', 'What road tax exemption applies to electric cars?'))
+    assert any(kind == 'progress' and 'Waiting 1 s for the Groq per-minute limit' in payload for kind, payload in steps)
+    assert steps[-1][1]['status'] == 'not_established' and len(calls) == 2
+
+
+def test_daily_limit_is_reported_without_waiting(make_assistant):
+    def reply(text):
+        raise _rate_limit(3600, 'Rate limit reached on tokens per day (TPD): Limit 200000')
+    result = make_assistant(reply).ask('Delhi', 'What road tax exemption applies to electric cars?')
+    assert result['status'] == 'rate_limited' and result['retryable'] is False
+    assert "Today's Groq allowance" in result['answer'] and result['diagnostics']['limit_window'] == 'day'

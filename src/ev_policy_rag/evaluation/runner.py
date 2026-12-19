@@ -9,20 +9,28 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ..config import BASELINE_RETRIEVAL, RetrievalConfig, Settings
+from ..config import ANSWER_ALLOWANCE_TOKENS, BASELINE_RETRIEVAL, RetrievalConfig, Settings
 from .dataset import load_cases
 from .metrics import answer_case_metrics, retrieval_case_metrics, summarize_answers, summarize_retrieval
 
+# The first six compare search methods with no token budget; the budget-* setups use the default search
+# (hybrid, k=2, re-ranked) with different evidence budgets. 'default' is what the app runs.
 CONFIGS = {
     'baseline': BASELINE_RETRIEVAL,
-    'dense-k4': RetrievalConfig(mode='dense', seed_k=4, rerank=False),
-    'hybrid-k4': RetrievalConfig(mode='hybrid', seed_k=4, rerank=False),
-    'hybrid-rerank-k4': RetrievalConfig(mode='hybrid', seed_k=4, rerank=True),
-    'hybrid-rerank-k4-no-required': RetrievalConfig(mode='hybrid', seed_k=4, rerank=True, include_required_pages=False),
-    'hybrid-rerank-k2': RetrievalConfig(mode='hybrid', seed_k=2, rerank=True),
+    'dense-k4': RetrievalConfig(mode='dense', seed_k=4, rerank=False, max_context_tokens=None),
+    'hybrid-k4': RetrievalConfig(mode='hybrid', seed_k=4, rerank=False, max_context_tokens=None),
+    'hybrid-rerank-k4': RetrievalConfig(mode='hybrid', seed_k=4, rerank=True, max_context_tokens=None),
+    'hybrid-rerank-k4-no-required': RetrievalConfig(mode='hybrid', seed_k=4, rerank=True, include_required_pages=False,
+                                                    max_context_tokens=None),
+    'hybrid-rerank-k2': RetrievalConfig(mode='hybrid', seed_k=2, rerank=True, max_context_tokens=None),
+    'budget-5000': RetrievalConfig(max_context_tokens=5000),
+    'budget-5300': RetrievalConfig(max_context_tokens=5300),
+    'budget-5600': RetrievalConfig(max_context_tokens=5600),
+    'default': RetrievalConfig(),
+    'budget-6200': RetrievalConfig(max_context_tokens=6200),
 }
 DEFAULT_RETRIEVAL_CONFIGS = list(CONFIGS)
-DEFAULT_ANSWER_CONFIGS = ['baseline', 'hybrid-rerank-k2']
+DEFAULT_ANSWER_CONFIGS = ['baseline', 'default']
 RETRY_STATUSES = ('rate_limited', 'model_unavailable', 'model_timeout')
 
 
@@ -55,30 +63,59 @@ def _case_dict(case) -> dict:
             'answer_pages': list(case.answer_pages), 'support_pages': list(case.support_pages)}
 
 
+def _cached_search(retriever, cache: dict):
+    """Setups that share a search method share its results; only the evidence assembly differs.
+    The deepest ranking is kept and sliced, since a shorter ranking is always its prefix."""
+    config, search = retriever.config, retriever.search
+    depth = max(10, config.seed_k)
+
+    def cached(question, jurisdiction, k=None):
+        key = (config.mode, config.rerank, config.candidate_k, config.rrf_k, question, jurisdiction)
+        if key not in cache or len(cache[key][0]) < depth:
+            started = time.perf_counter()
+            cache[key] = (search(question, jurisdiction, depth), time.perf_counter() - started)
+        return cache[key][0][:k or config.seed_k]
+    retriever.search = cached
+    return retriever
+
+
 def run_retrieval(assistant, cases, config_names) -> dict:
+    from ..answer import build_prompt
+    from ..answer import prompt_tokens as count_prompt
     from ..retrieval import Retriever
-    output = {}
+    output, cache = {}, {}
+    limit = assistant.settings.max_request_tokens
     for name in config_names:
         config = CONFIGS[name]
-        retriever = Retriever(assistant.corpus, assistant.store, config,
-                              keyword_index=assistant.retriever.keyword_index, reranker=assistant.reranker)
-        rows, started = [], time.perf_counter()
+        retriever = _cached_search(Retriever(
+            assistant.corpus, assistant.store, config, keyword_index=assistant.retriever.keyword_index,
+            reranker=assistant.reranker, count_tokens=assistant.count_tokens), cache)
+        rows, search_seconds = [], 0.0
         for case in cases:
             if not case.answerable:
                 continue
             ranked = retriever.search(case.question, case.jurisdiction, k=10)
+            search_seconds += cache[(config.mode, config.rerank, config.candidate_k, config.rrf_k, case.question,
+                                     case.jurisdiction)][1]
             retrieval = retriever.retrieve(case.jurisdiction, case.question)
-            context = [doc.metadata['page_id'] for doc in retrieval.get('context_docs', [])]
-            chars = sum(len(doc.page_content) for doc in retrieval.get('context_docs', []))
-            metrics = retrieval_case_metrics(case, [doc.metadata['page_id'] for doc in ranked], context, chars,
-                                             retrieval['status'])
+            docs = retrieval.get('context_docs', [])
+            prompt, fits = None, retrieval['status'] == 'retrieved'
+            if fits:
+                prompt = count_prompt(build_prompt(assistant.corpus, retrieval, case.question)[0], assistant.count_tokens)
+                fits = prompt + ANSWER_ALLOWANCE_TOKENS <= limit
+            metrics = retrieval_case_metrics(case, [doc.metadata['page_id'] for doc in ranked],
+                                             [doc.metadata['page_id'] for doc in docs],
+                                             sum(len(doc.page_content) for doc in docs), retrieval['status'],
+                                             prompt_tokens=prompt, fits=fits,
+                                             left_out=len(retrieval.get('left_out_pages', [])))
             rows.append({'case': case.id, **metrics, 'top_pages': list(dict.fromkeys(
                 doc.metadata['page_id'] for doc in ranked))[:5]})
         summary = summarize_retrieval(rows)
-        summary['seconds_per_query'] = round((time.perf_counter() - started) / max(1, len(rows)), 3)
+        summary['seconds_per_query'] = round(search_seconds / max(1, len(rows)), 3)
         output[name] = {'config': config.label(), 'summary': summary, 'rows': rows}
-        print(f'{name:30} hit@1 {summary["hit@1"]:.3f}  hit@5 {summary["hit@5"]:.3f}  '
-              f'context recall {summary["context_gold_recall"]:.3f}  chars {summary["mean_context_chars"]:.0f}')
+        print(f'{name:30} hit@1 {summary["hit@1"]:.3f}  context recall {summary["context_gold_recall"]:.3f}  '
+              f'fits {summary["fits_rate"]:.3f}  refused {summary["context_limit_cases"]}  '
+              f'max prompt {summary["max_prompt_tokens"]}')
     return output
 
 
@@ -170,6 +207,20 @@ def write_markdown(path: Path, report: dict) -> None:
             lines.append(f'| {name} (`{item["config"]}`) | {_pct(s["hit@1"])} | {_pct(s["hit@3"])} | {_pct(s["hit@5"])} | '
                          f'{_num(s["mrr@10"], 3)} | {_pct(s["context_gold_recall"])} | {_num(s["mean_context_chars"])} | '
                          f'{_num(s["seconds_per_query"], 2)} s |')
+        lines += ['', '## Request size', '',
+                  f'Prompt tokens are counted with the {report.get("token_count_method", "?")}. A request fits when the '
+                  f'prompt plus a {report.get("answer_allowance_tokens", "?"):,}-token answer allowance is at most '
+                  f'{report.get("max_request_tokens", "?"):,} (Groq free plan). "Refused" means the best match and the '
+                  'pages it requires exceed the budget, so the app asks for a narrower question instead of cutting them. '
+                  '"Evidence reaching the model" counts labelled pages only in requests that fit.', '',
+                  '| Setup | Requests that fit | Refused | Evidence reaching the model | Mean prompt tokens | '
+                  'Max prompt tokens | Pages left out |',
+                  '|---|---|---|---|---|---|---|']
+        for name, item in retrieval.items():
+            s = item['summary']
+            lines.append(f'| {name} | {_pct(s.get("fits_rate"))} | {s.get("context_limit_cases", 0)} | '
+                         f'{_pct(s.get("delivered_gold_recall"))} | {_num(s.get("mean_prompt_tokens"))} | '
+                         f'{_num(s.get("max_prompt_tokens"))} | {_num(s.get("mean_left_out_pages"), 1)} |')
         lines.append('')
     answers = report.get('answers') or {}
     if answers:
@@ -213,7 +264,8 @@ def main(args) -> int:
               'cases': {'total': len(cases), 'answerable': sum(c.answerable for c in cases),
                         'negative': sum(not c.answerable for c in cases)},
               'embedding_model': settings.embedding_model, 'reranker_model': settings.reranker_model,
-              'answer_model': settings.answer_model}
+              'answer_model': settings.answer_model, 'token_count_method': assistant.count_tokens.method,
+              'max_request_tokens': settings.max_request_tokens, 'answer_allowance_tokens': ANSWER_ALLOWANCE_TOKENS}
     configs = [name.strip() for name in args.configs.split(',') if name.strip()]
     unknown = [name for name in configs + args.answer_configs.split(',') if name and name not in CONFIGS]
     if unknown:

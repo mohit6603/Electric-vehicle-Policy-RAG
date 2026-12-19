@@ -19,6 +19,16 @@ JURISDICTION_FOLDERS = {
 }
 REPORT_NAME = 'ingestion_report.json'
 
+# Groq rejects a request (HTTP 413) when its prompt plus expected answer is over the tokens-per-minute
+# limit: 8,000 on the free plan. It counts the answer as the smaller of max_tokens and its own estimate,
+# which was 300-815 tokens in our tests; the allowance below covers it.
+DEFAULT_MAX_REQUEST_TOKENS = 8_000
+ANSWER_ALLOWANCE_TOKENS = 1_000
+# Evidence budget in tokens: the smallest at which every test question that can fit kept all its labelled
+# pages. The instructions, jurisdiction note and question add up to about 1,000 more, so the largest test
+# prompt was 6,798 tokens and prompt + allowance stayed under 8,000. See docs/EVALUATION.md.
+DEFAULT_CONTEXT_TOKENS = 5_800
+
 
 def _env_bool(name: str, default: bool) -> bool:
     value = os.environ.get(name)
@@ -30,6 +40,11 @@ def _env_bool(name: str, default: bool) -> bool:
 def _env_float(name: str) -> float | None:
     value = os.environ.get(name, '').strip()
     return float(value) if value else None
+
+
+def _env_int(name: str, default: int) -> int:
+    value = os.environ.get(name, '').strip()
+    return int(value) if value else default
 
 
 def _default_root() -> Path:
@@ -54,7 +69,9 @@ class RetrievalConfig:
     rrf_k: int = 60                 # reciprocal-rank-fusion constant
     include_required_pages: bool = True  # always add each jurisdiction's listed core pages
     follow_adjacent: bool = True    # add the neighbouring pages of each seed hit
-    max_context_chars: int = 50_000
+    # Tokens of evidence per request, or None for no limit. Lowest-priority pages are left out first;
+    # the best match and the pages it requires are never cut (see Retriever.assemble_context).
+    max_context_tokens: int | None = DEFAULT_CONTEXT_TOKENS
 
     def label(self) -> str:
         parts = [self.mode, f'k={self.seed_k}']
@@ -64,11 +81,27 @@ class RetrievalConfig:
             parts.append('no-required-pages')
         if not self.follow_adjacent:
             parts.append('no-adjacent')
+        if self.max_context_tokens is not None:
+            parts.append(f'budget={self.max_context_tokens}')
         return ' '.join(parts)
 
 
-# The original pipeline: one dense hit, every required page and link.
-BASELINE_RETRIEVAL = RetrievalConfig(mode='dense', seed_k=1, rerank=False)
+# The original pipeline: one dense hit, every required page and link, and no token budget.
+BASELINE_RETRIEVAL = RetrievalConfig(mode='dense', seed_k=1, rerank=False, max_context_tokens=None)
+
+
+def _tokenizer_repo() -> str | None:
+    from .tokens import TOKENIZER_REPOS
+    value = os.environ.get('EV_RAG_TOKENIZER', '').strip()
+    if value.lower() == 'none':
+        return None
+    return value or TOKENIZER_REPOS.get(os.environ.get('EV_RAG_ANSWER_MODEL', 'openai/gpt-oss-120b'))
+
+
+def _retrieval_from_env() -> RetrievalConfig:
+    """EV_RAG_CONTEXT_TOKENS raises the evidence budget on a larger Groq plan; 0 removes it."""
+    budget = _env_int('EV_RAG_CONTEXT_TOKENS', DEFAULT_CONTEXT_TOKENS)
+    return RetrievalConfig(max_context_tokens=budget or None)
 
 # USD per million (input, output) tokens, from console.groq.com/docs/model pages on 2026-11-20.
 # Used only for cost estimates; override with EV_RAG_PRICE_INPUT_PER_M / EV_RAG_PRICE_OUTPUT_PER_M.
@@ -97,14 +130,21 @@ class Settings:
     rewrite_model: str = field(default_factory=lambda: os.environ.get(
         'EV_RAG_REWRITE_MODEL', os.environ.get('EV_RAG_ANSWER_MODEL', 'openai/gpt-oss-120b')))
     collection_name: str = 'ev_policy'
-    retrieval: RetrievalConfig = field(default_factory=RetrievalConfig)
+    retrieval: RetrievalConfig = field(default_factory=_retrieval_from_env)
+    # A request over this is not sent; raise it with EV_RAG_MAX_REQUEST_TOKENS on a larger Groq plan.
+    max_request_tokens: int = field(default_factory=lambda: _env_int('EV_RAG_MAX_REQUEST_TOKENS',
+                                                                      DEFAULT_MAX_REQUEST_TOKENS))
+    # Hugging Face repo of the answer model's tokenizer, for exact token counts; EV_RAG_TOKENIZER=none
+    # uses the character estimate instead.
+    tokenizer_repo: str | None = field(default_factory=_tokenizer_repo)
     log_requests: bool = field(default_factory=lambda: _env_bool('EV_RAG_LOG_REQUESTS', True))
     log_questions: bool = field(default_factory=lambda: _env_bool('EV_RAG_LOG_QUESTIONS', False))
     # Optional USD prices per million tokens, used only to estimate cost in logs and reports.
     price_input_per_million: float | None = field(default_factory=_price(0))
     price_output_per_million: float | None = field(default_factory=_price(1))
 
-    # Groq request settings: temperature 0 keeps answers repeatable.
+    # Groq request settings: temperature 0 keeps answers repeatable. No client retries: the assistant waits
+    # out a per-minute limit itself, so the UI can say why it is waiting.
     answer_model_settings: dict = field(default_factory=lambda: {
         'temperature': 0, 'max_tokens': 2048, 'reasoning_effort': 'medium', 'timeout': 60, 'max_retries': 0})
 

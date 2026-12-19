@@ -1,11 +1,13 @@
 import json
+from dataclasses import replace
 
 import pytest
 from langchain_core.documents import Document
 
 from ev_policy_rag.config import RetrievalConfig
-from ev_policy_rag.corpus import CorpusError
+from ev_policy_rag.corpus import REQUIRED_LINK_FIELDS, CorpusError, page_links
 from ev_policy_rag.retrieval import KeywordIndex, Retriever, reciprocal_rank_fusion, tokenize
+from ev_policy_rag.tokens import TokenCounter, estimate_tokens
 
 
 def test_tokenize_normalises_indian_number_formats():
@@ -33,9 +35,12 @@ def test_keyword_search_finds_exact_figures(corpus):
     assert hits[0].metadata['page_id'] == 'karnataka_policy_2025-02-11:p30'
 
 
+UNBUDGETED = RetrievalConfig(mode='hybrid', seed_k=4, rerank=False, max_context_tokens=None)
+
+
 @pytest.fixture()
 def retriever(corpus, built_index):
-    return Retriever(corpus, built_index, RetrievalConfig(mode='hybrid', seed_k=4, rerank=False))
+    return Retriever(corpus, built_index, UNBUDGETED)
 
 
 def test_retrieve_returns_only_selected_jurisdiction(retriever):
@@ -75,6 +80,68 @@ def test_required_pages_can_be_switched_off(corpus, built_index):
                    for r in json.loads(doc.metadata['retrieval_reasons'])}
     assert 'required_for_jurisdiction' in reasons_on
     assert 'required_for_jurisdiction' not in reasons_off
+
+
+def required_links(corpus, page_id):
+    rule = corpus.rules['page_rules'].get(page_id, {})
+    return page_links(corpus.pages[page_id].metadata, REQUIRED_LINK_FIELDS) + rule.get('required_page_ids', [])
+
+
+def with_required(corpus, start):
+    pages, queue = [], list(start)
+    while queue:
+        page = queue.pop(0)
+        if page not in pages:
+            pages.append(page)
+            queue += required_links(corpus, page)
+    return pages
+
+
+def test_budget_keeps_the_best_match_and_everything_it_requires(corpus, built_index):
+    question = 'What road tax exemption applies to private electric cars?'
+    full_retriever = Retriever(corpus, built_index, UNBUDGETED)
+    full = full_retriever.retrieve('Telangana', question)
+    cost = {}
+    for doc in full['context_docs']:
+        cost[doc.metadata['page_id']] = cost.get(doc.metadata['page_id'], 0) + full_retriever.excerpt_tokens(doc)
+    best = with_required(corpus, full['seed_page_ids'][:1])
+    budget = sum(cost.get(page, 0) for page in best) + 1  # room for the best match and its required pages only
+
+    trimmed = Retriever(corpus, built_index, replace(UNBUDGETED, max_context_tokens=budget)).retrieve('Telangana', question)
+    kept = {doc.metadata['page_id'] for doc in trimmed['context_docs']}
+    left_out = {item['page_id'] for item in trimmed['left_out_pages']}
+    assert trimmed['status'] == 'retrieved' and trimmed['context_tokens'] <= budget
+    assert set(best) <= kept and left_out and not kept & left_out
+    assert kept | left_out == set(cost)
+    for page in kept:  # nothing is sent without the pages it requires
+        assert set(required_links(corpus, page)) <= kept
+
+
+def test_budget_refuses_rather_than_cut_required_pages(corpus, built_index):
+    tiny = Retriever(corpus, built_index, replace(UNBUDGETED, max_context_tokens=50))
+    result = tiny.retrieve('Delhi', 'What road tax exemption applies to electric cars?')
+    assert result['status'] == 'context_limit' and not result.get('context_docs')
+
+
+def test_no_budget_leaves_nothing_out(retriever):
+    result = retriever.retrieve('Delhi', 'What road tax exemption applies to electric cars?')
+    assert result['left_out_pages'] == [] and result['context_tokens'] > 0
+
+
+def test_token_estimate_counts_devanagari_as_denser_than_english():
+    assert estimate_tokens('a' * 38) == 10
+    assert estimate_tokens('क' * 25) == 10
+
+
+def test_token_counter_falls_back_to_the_estimate_offline(monkeypatch):
+    import huggingface_hub
+
+    def offline(*args, **kwargs):
+        raise OSError('offline')
+    monkeypatch.setattr(huggingface_hub, 'hf_hub_download', offline)
+    counter = TokenCounter('openai/gpt-oss-120b')
+    assert counter('policy text ' * 10) == estimate_tokens('policy text ' * 10)
+    assert counter.method == 'character estimate'
 
 
 def test_assembly_refuses_cross_jurisdiction_seeds(retriever, corpus):

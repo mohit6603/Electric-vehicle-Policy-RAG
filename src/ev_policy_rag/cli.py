@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 
 
@@ -38,6 +39,9 @@ def cmd_check(args) -> int:
     hits = assistant.retriever.search('two-wheeler purchase incentive', 'Delhi')
     print('Chunks:', len(assistant.corpus.chunks), '| Jurisdictions:', ', '.join(assistant.choices))
     print('Search check:', hits[0].metadata['page_id'] if hits else 'no hits')
+    s = assistant.settings  # loading the counter here also caches the tokenizer (the Docker build runs check)
+    print(f'Token counts: {assistant.count_tokens.method} | evidence budget: '
+          f'{s.retrieval.max_context_tokens or "none"} tokens | request limit: {s.max_request_tokens} tokens')
     return 0
 
 
@@ -76,6 +80,7 @@ def cmd_team_eval(args) -> int:
 def main(argv=None) -> int:
     from dotenv import load_dotenv
     load_dotenv('.env', override=False)  # optional EV_RAG_* settings and the Groq key
+    os.environ.setdefault('TOKENIZERS_PARALLELISM', 'false')  # silences a harmless fork warning from tokenizers
     parser = argparse.ArgumentParser(prog='ev-rag', description='EV Policy Assistant')
     commands = parser.add_subparsers(dest='command', required=True)
     commands.add_parser('ingest', help='Rebuild data/processed from the PDFs and OCR files.').set_defaults(func=cmd_ingest)
