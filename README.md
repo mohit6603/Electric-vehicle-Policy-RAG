@@ -27,7 +27,7 @@ instead of guessing.
 | **Request size** | **98.0%** of questions fit Groq's limit, up from 73.5%; the largest prompt fell from 10,908 to 6,798 tokens |
 | **Safety** | Every citation checked by code; 13 test questions it should refuse, from off-topic to prompt injection |
 | **Tests** | 93 automated tests, run on every push by GitHub Actions, about 20 seconds, no API key needed |
-| **Live app** | [Running on Azure Container Apps](https://ev-policy-assistant.salmonriver-c47c310c.centralindia.azurecontainerapps.io/) from a 1.1 GB image that GitHub Actions builds and publishes; serving about 10 seconds after the container starts |
+| **Live app** | [Running on Azure Container Apps](https://ev-policy-assistant.salmonriver-c47c310c.centralindia.azurecontainerapps.io/) from a 1.1 GB image that GitHub Actions builds and publishes. It sleeps when idle to stay within Azure's free allowance, so the first visit after a quiet spell takes about 75 seconds |
 | **Cost** | Free local search; answers use Groq `gpt-oss-120b` at $0.15 / $0.60 per million input / output tokens |
 
 **Guides:** [How it works](docs/ARCHITECTURE.md) · [How quality is measured](docs/EVALUATION.md) ·

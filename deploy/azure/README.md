@@ -22,25 +22,34 @@ flowchart LR
 | Container Apps environment | `ev-policy-rag-env`, Consumption profile only, log storage turned off |
 | Container app | `ev-policy-assistant`, public HTTPS ingress to port 7860 |
 | Image | `ghcr.io/mohit6603/electric-vehicle-policy-rag:0.2.0` |
-| Size | 2 vCPU, 4 GiB memory, 1 replica always running (minimum 1, maximum 1) |
+| Size | 2 vCPU, 4 GiB memory; scales to zero when idle (minimum 0, maximum 1 replica) |
 | Secret | `groq-api-key`, passed to the app as `GROQ_API_KEY` |
 
 **Why 4 GiB:** with 1 vCPU and 2 GiB the container was stopped with exit code 137 (out of memory) while it
 answered its first question, because the embedding model, re-ranker and index are all loaded then. At 2 vCPU
 and 4 GiB the same question runs without a restart.
 
-**Why one replica:** the web app keeps each visitor's follow-up history in memory, so all requests must reach
-the same container. Keeping it always on avoids a cold start of about a minute (the image is a 1.1 GB download).
+**Why at most one replica:** the web app keeps each visitor's follow-up history in memory, so all requests must
+reach the same container.
+
+**Why it scales to zero:** to stay inside Azure's free monthly allowance (see Cost). About 5 minutes after the
+last request the container stops. The next visitor waits about **75 seconds** for the first page while Azure
+pulls the 1.1 GB image and starts it (measured December 2026); after that pages load in under a second.
 
 ## Cost
 
-Central India list prices (December 2026): $0.000003 per vCPU-second and per GiB-second while idle, $0.000024
-per vCPU-second while busy. Idle at 2 vCPU and 4 GiB that is about **$1.56 a day, or $47 for 30 days**, before
-the monthly free allowance (180,000 vCPU-seconds and 360,000 GiB-seconds). Images on GitHub Container Registry
-are free for public repositories, and no Azure Container Registry or Log Analytics workspace is used.
+Each subscription gets a free allowance every month: 180,000 vCPU-seconds, 360,000 GiB-seconds and 2 million
+requests. At 2 vCPU and 4 GiB that covers about **25 hours of running time a month**, so occasional visits
+cost nothing. The allowance is shared by every container app in the subscription.
+
+Past the allowance, Central India list prices (December 2026) are $0.000003 per vCPU-second and per
+GiB-second while idle, and $0.000024 per vCPU-second while busy. Kept always on (`--min-replicas 1`), the app
+would cost about **$1.56 a day, or $47 for 30 days**. Images on GitHub Container Registry are free for public
+repositories, and no Azure Container Registry or Log Analytics workspace is used.
 
 On an Azure free account with the spending limit on, usage comes out of the trial credit and the card is never
-charged; when the credit or the 30 days run out, Azure stops the app instead.
+charged; when the credit or the 30 days run out, Azure disables the subscription and the app stops. Upgrading
+to pay-as-you-go before then keeps it running and keeps the unused credit.
 
 ## Deploy it yourself
 
@@ -62,7 +71,7 @@ az containerapp env create -n ev-policy-rag-env -g ev-policy-rag -l centralindia
 az containerapp create -n ev-policy-assistant -g ev-policy-rag --environment ev-policy-rag-env \
   --image ghcr.io/mohit6603/electric-vehicle-policy-rag:0.2.0 \
   --ingress external --target-port 7860 \
-  --cpu 2 --memory 4Gi --min-replicas 1 --max-replicas 1 \
+  --cpu 2 --memory 4Gi --min-replicas 0 --max-replicas 1 \
   --secrets groq-api-key=YOUR_GROQ_KEY --env-vars GROQ_API_KEY=secretref:groq-api-key
 ```
 
@@ -95,6 +104,7 @@ az containerapp logs show -n ev-policy-assistant -g ev-policy-rag --tail 50     
 az containerapp logs show -n ev-policy-assistant -g ev-policy-rag --type system --format json   # restarts, probes
 ```
 
-**Spend less.** `az containerapp update -n ev-policy-assistant -g ev-policy-rag --min-replicas 0` lets the app
-stop when idle; the next visitor then waits about a minute. To remove everything:
-`az group delete -n ev-policy-rag`.
+**Skip the wait.** `az containerapp update -n ev-policy-assistant -g ev-policy-rag --min-replicas 1` keeps the
+app always on, so no visitor waits, at about $47 for 30 days (see Cost). `--min-replicas 0` goes back to free.
+
+**Remove everything.** `az group delete -n ev-policy-rag`.
